@@ -6,6 +6,8 @@ from langchain.tools import tool, ToolRuntime
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
+from schemas.product import ProductAgentResponse
+from langchain.agents.structured_output import ProviderStrategy
 from state import ZivoAgentContext, ZivoAgentState
 from tools.agent_state_tools import (
     set_current_product,
@@ -293,6 +295,9 @@ def create_product_agent(model, mcp_tools):
         ],
         system_prompt=PRODUCT_AGENT_PROMPT,
         state_schema=ZivoAgentState,
+        response_format=ProviderStrategy(
+            schema=ProductAgentResponse
+        )
     )
 
 
@@ -332,41 +337,22 @@ def create_product_agent_tool(product_agent):
             },
         )
 
-        # Get the Product Agent's final response.
-        messages = result.get("messages", [])
+        # Get structured response.
+        response = result.get("structured_response")
 
-        if not messages:
+        if not isinstance(response, ProductAgentResponse):
             raise RuntimeError(
-                "Product Agent returned no messages."
+                "Product Agent returned invalid structured response."
             )
 
-        final_message = messages[-1]
+        # Get updated product selection from graph state.
+        updated_product_id = result.get(
+            "selected_product_id",
+            current_product_id,
+        )
 
-        # Normalize the final response content.
-        content = final_message.content
-
-        if isinstance(content, str):
-            response_text = content
-
-        elif isinstance(content, list):
-            response_text = "\n".join(
-                item["text"]
-                for item in content
-                if isinstance(item, dict)
-                and item.get("type") == "text"
-                and isinstance(item.get("text"), str)
-            )
-
-        else:
-            response_text = ""
-
-        if not response_text.strip():
-            raise RuntimeError(
-                "Product Agent returned empty response."
-            )
-
-        # Preserve the updated product selection, second argument is fallback.
-        updated_product_id = result.get("selected_product_id", current_product_id,)
+        # Convert structured response into JSON.
+        response_text = response.model_dump_json()
 
         # Return the response and state to Supervisor.
         return Command(

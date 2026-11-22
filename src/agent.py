@@ -17,7 +17,6 @@ load_dotenv()
 model = ChatGoogleGenerativeAI(
     model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
     google_api_key=os.getenv("GEMINI_API_KEY"),
-    temperature=0.0,
     timeout=180,
     max_retries=1,
 )
@@ -80,12 +79,13 @@ AUTHENTICATION:
 succeeded.
 
 CART ACTION REJECTION:
-- If cart_agent returns ACTION_REJECTED, inform the user
-that the operation was cancelled.
-- Clearly state that no cart modification was performed.
-- Never interpret ACTION_REJECTED as an authentication issue.
-- Never retry the rejected operation.
-- Never ask the user to approve the same operation again.
+- Cart Agent returns a structured JSON response.
+- Check its status and error_code fields.
+- If status is "rejected" or error_code is "ACTION_REJECTED":
+    - Inform the user that the operation was cancelled.
+    - Clearly state that no cart modification was performed.
+    - Never retry the rejected operation.
+    - Never ask the user to approve the same operation again.
 
 FINAL RESPONSE:
 - Use worker results as the source of truth.

@@ -5,7 +5,9 @@ from langchain.agents import create_agent
 from langchain.tools import tool, ToolRuntime
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command, interrupt
+from langchain.agents.structured_output import ProviderStrategy
 
+from schemas.cart import CartAgentResponse
 from state import ZivoAgentContext, ZivoAgentState
 
 
@@ -541,6 +543,9 @@ def create_cart_agent(model, mcp_tools):
         system_prompt=CART_AGENT_PROMPT,
         state_schema=ZivoAgentState,
         context_schema=ZivoAgentContext,
+        response_format=ProviderStrategy(
+            schema=CartAgentResponse
+        )
     )
 
 
@@ -620,38 +625,32 @@ def create_cart_agent_tool(cart_agent):
                 break
 
 
-        final_message = messages[-1]
+        # Get the structured response.
+        response = result.get("structured_response")
 
-        # Normalize the final response content.
-        content = final_message.content
-
-        if isinstance(content, str):
-            response_text = content
-
-        elif isinstance(content, list):
-            response_text = "\n".join(
-                item["text"]
-                for item in content
-                if isinstance(item, dict)
-                and item.get("type") == "text"
-                and isinstance(item.get("text"), str)
+        if not isinstance(response, CartAgentResponse):
+            raise RuntimeError(
+                "Cart Agent did not return a valid CartAgentResponse."
             )
-
-        else:
-            response_text = ""
 
         # Preserve the rejection result for Supervisor.
         if action_rejected:
-            response_text = (
-                "ACTION_REJECTED: The user explicitly rejected "
-                "this operation. No cart change was made. "
-                "Do not retry this operation."
+
+            message = response.message.strip()
+
+            if not message.startswith("ACTION_REJECTED"):
+                message = f"ACTION_REJECTED: {message}"
+
+            response = response.model_copy(
+                update={
+                    "status": "rejected",
+                    "error_code": "ACTION_REJECTED",
+                    "message": message,
+                }
             )
 
-        if not response_text.strip():
-            raise RuntimeError(
-                "Cart Agent returned empty response."
-            )
+        # Convert structured response into JSON.
+        response_text = response.model_dump_json()
 
         # Preserve the selected product state.
         updated_product_id = result.get(

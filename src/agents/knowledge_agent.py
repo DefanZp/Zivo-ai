@@ -1,6 +1,9 @@
 import logging
 from langchain.agents import create_agent
 from langchain.tools import tool
+from langchain.agents.structured_output import ProviderStrategy
+
+from schemas.knowledge import KnowledgeAgentResponse
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +84,9 @@ def create_knowledge_agent(model, mcp_tools):
             mcp_tools_by_name["search_policy_knowledge"],
         ],
         system_prompt=KNOWLEDGE_AGENT_PROMPT,
+        response_format=ProviderStrategy(
+            schema=KnowledgeAgentResponse
+        ),
     )
 
 
@@ -126,75 +132,34 @@ def create_knowledge_agent_tool(knowledge_agent):
             )
             raise
 
-        messages = result.get("messages", [])
+        # Get structured response.
+        response = result.get("structured_response")
 
-        if not messages:
+        if not isinstance(response, KnowledgeAgentResponse):
             raise RuntimeError(
-                "Knowledge Agent returned no messages."
+                "Knowledge Agent did not return "
+                "a valid KnowledgeAgentResponse."
             )
 
-        # Inspect internal tool calls.
+        # Collect called tools for debugging.
         called_tools = []
 
-        for message in messages:
+        for message in result.get("messages", []):
+
             for tool_call in getattr(message, "tool_calls", []):
                 called_tools.append(tool_call["name"])
 
-            # Inspect policy MCP tool response.
-            if getattr(message, "name", None) == "search_policy_knowledge":
-                logger.warning(
-                    "Policy MCP tool response: %s",
-                    message.content,
-                )
+        logger.info(
+            "Knowledge Agent completed. Status: %s",
+            response.status,
+        )
 
-                logger.warning(
-                    "Policy MCP tool status: %s",
-                    getattr(message, "status", "unknown"),
-                )
-
-        logger.warning(
+        logger.info(
             "Knowledge Agent called tools: %s",
             called_tools,
         )
 
-        # Find the final assistant response.
-        final_message = next(
-            (
-                message
-                for message in reversed(messages)
-                if message.__class__.__name__ == "AIMessage"
-                and not getattr(message, "tool_calls", [])
-            ),
-            None,
-        )
-
-        if final_message is None:
-            raise RuntimeError(
-                "Knowledge Agent returned no final assistant message."
-            )
-
-        content = final_message.content
-
-        if isinstance(content, str):
-            response_text = content
-
-        elif isinstance(content, list):
-            response_text = "\n".join(
-                item["text"]
-                for item in content
-                if isinstance(item, dict)
-                and item.get("type") == "text"
-                and isinstance(item.get("text"), str)
-            )
-
-        else:
-            response_text = ""
-
-        if not response_text.strip():
-            raise RuntimeError(
-                "Knowledge Agent returned empty response."
-            )
-
-        return response_text
+        # Convert structured response into JSON.
+        return response.model_dump_json()
 
     return call_knowledge_agent
